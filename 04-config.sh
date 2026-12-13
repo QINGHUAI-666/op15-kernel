@@ -130,10 +130,16 @@ if ! grep -qE "^SUBLEVEL = ${DEV_KVER##*.}$" "$TREE/Makefile"; then
              s/^SUBLEVEL = .*/SUBLEVEL = ${DEV_KVER##*.}/" "$TREE/Makefile"
 fi
 
-# ② 直接改 .config 文本再 syncconfig，比 scripts/config + olddefconfig 更可控
-sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"$SUFFIX\"|" "$OUT/.config"
+# ② 版本串写进 Makefile 的 EXTRAVERSION（唯一不依赖 kconfig/scm 的确定路径）
+#    LOCALVERSION 走 kconfig 时会被 syncconfig/setlocalversion 吃掉，实测拿不到；
+#    EXTRAVERSION 是 make 变量，${VERSION}.${PATCHLEVEL}.${SUBLEVEL}.${EXTRAVERSION} 必然生效。
+sed -i -E "s|^EXTRAVERSION =.*|EXTRAVERSION = $SUFFIX|" "$TREE/Makefile"
+sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"\"|" "$OUT/.config"
 sed -i "s|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|" "$OUT/.config"
 : > "$TREE/.scmversion"
+# 改完 Makefile 要提交，否则 setlocalversion 认为工作树是脏的，会给版本串加 "+"
+git -C "$TREE" add Makefile >>/dev/null 2>&1 || true
+git -C "$TREE" -c user.email=op15@local -c user.name=op15 commit -q -m "build: pin version string via EXTRAVERSION" >>/dev/null 2>&1 || true
 printf '%s\n' .scmversion protected_module_names_list \
   android/abi_gki_a641_op15.required android/abi_gki_aarch64_op15.required \
   >> "$TREE/.git/info/exclude" 2>/dev/null || true
