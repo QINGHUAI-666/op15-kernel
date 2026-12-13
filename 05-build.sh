@@ -32,7 +32,15 @@ MAKE=(make -C "$TREE" O="$OUT" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION"
 say "源码树: $(git -C "$TREE" rev-parse --abbrev-ref HEAD) @ $(git -C "$TREE" rev-parse --short HEAD)"
 say "CC = $(command -v clang)  JOBS=$JOBS"
 say "开始编译 Image + modules（首次约 20-40 分钟，8 核）"
-time "${MAKE[@]}" -j"$JOBS" Image modules 2>&1 | tee "$OUT/build.log" | tail -25
+TARGETS="${TARGETS:-Image}"     # ABI 校验只需要 Image（会产出 Module.symvers）；发布再 Image modules
+say "目标: $TARGETS（要编模块就设 TARGETS='Image modules'）"
+set +e
+"${MAKE[@]}" -j"$JOBS" $TARGETS > "$OUT/build.log" 2>&1
+rc=$?
+set -e
+grep -E 'error:|Error [0-9]+|No rule to make' "$OUT/build.log" | head -15 || true
+tail -12 "$OUT/build.log"
+[ "$rc" -eq 0 ] || die "编译失败 rc=$rc，完整日志 out/build.log"
 
 say "产物"
 ls -lh "$OUT/arch/arm64/boot/Image" "$OUT/vmlinux" "$OUT/Module.symvers" 2>/dev/null || die "构建失败，看 $OUT/build.log"

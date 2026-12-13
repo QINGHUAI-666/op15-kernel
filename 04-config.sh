@@ -170,6 +170,22 @@ else
   exit 3
 fi
 
+# ---------- 4c. 瘦身：出厂 config 是「调试味」的，4 核 runner 上直接编要 5 小时 ----------
+# KASAN(+HW_TAGS) / DEBUG_INFO(+DWARF5+zstd) / BTF / PAGE_OWNER / SLUB_DEBUG 全都只影响
+# 代码生成与调试信息，不改 genksyms 计算 CRC 用的「导出符号原型 + 结构体」。
+# 先关掉换编译速度，再用 06 的 460 模块 CRC 比对验证有没有副作用（有就回退单项）。
+if [ "${FAST_BUILD:-1}" = "1" ]; then
+  say "FAST_BUILD=1：关闭调试/插桩类配置以缩短编译时间"
+  for opt in KASAN KASAN_HW_TAGS KASAN_VMALLOC KASAN_INLINE KCOV KCOV_INSTRUMENT_ALL              KCSAN KMSAN DEBUG_INFO DEBUG_INFO_DWARF5 DEBUG_INFO_COMPRESSED_ZSTD              DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES PAGE_OWNER SLUB_DEBUG DEBUG_VM              DEBUG_PAGEALLOC DEBUG_OBJECTS DEBUG_LIST DEBUG_SG PROVE_LOCKING; do
+    set_cfg --disable "$opt" 2>/dev/null || true
+  done
+  make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 LOCALVERSION="$SUFFIX" olddefconfig >/dev/null 2>&1 || true
+  # olddefconfig 之后再钉一次版本串相关项
+  sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"\"|" "$OUT/.config"
+  sed -i "s|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|" "$OUT/.config"
+  make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 LOCALVERSION="$SUFFIX" syncconfig >/dev/null 2>&1 || true
+fi
+
 say "关键配置抽查"
 grep -E '^CONFIG_(FUNCTION_ALIGNMENT|FUNCTION_ALIGNMENT_4B|CC_HAS_SANE_FUNCTION_ALIGNMENT|MODVERSIONS|TRIM_UNUSED_KSYMS|CFI_CLANG|LTO)' "$OUT/.config" | sed 's/^/    /' || true
 say "配置完成：$OUT/.config"
