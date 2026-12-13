@@ -91,11 +91,11 @@ if grep -q '^CONFIG_TRIM_UNUSED_KSYMS=y' "$OUT/.config"; then
 fi
 
 say "make olddefconfig（会让 Kconfig 补齐/丢弃一些项）"
-make -C "$TREE" O="$OUT" ARCH=arm64 olddefconfig >/dev/null
+make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 olddefconfig >/dev/null
 # olddefconfig 之后重新钉一次，防止默认值覆盖
 set_cfg --set-str LOCALVERSION "$SUFFIX"
 set_cfg --disable LOCALVERSION_AUTO
-make -C "$TREE" O="$OUT" ARCH=arm64 olddefconfig >/dev/null
+make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 olddefconfig >/dev/null
 
 # ---------- 4. 报告 Kconfig 差异（这是 17 版 overlay 缺失项的直接证据） ----------
 declare -A NEW
@@ -120,7 +120,8 @@ say "（丢弃项多说明 17 版 overlay 里有我们这份 16 版树没有的�
 say "  只要不影响结构体布局，就不影响官方 .ko 加载，06 会告诉你到底有没有影响）"
 
 # ---------- 5. 版本串自检（不用全量编译，秒出） ----------
-GOT=$(make -C "$TREE" O="$OUT" ARCH=arm64 kernelrelease 2>/dev/null | tail -1)
+GOT=$(make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 kernelrelease 2>/dev/null \
+        | grep -vE '^(make|\s*$)' | tail -1)
 say "make kernelrelease => $GOT"
 if [ "$GOT" = "$FULL" ]; then
   say "✅ vermagic 前缀与官方完全一致"

@@ -136,7 +136,8 @@ jobs:
           echo "### 冒烟模式" >> "$GITHUB_STEP_SUMMARY"
           echo "没给 vendor_url，只验证 ACK+overlay 装配、出厂 config 解析、vermagic 复现。" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          make -C src/tree O=out ARCH=arm64 kernelrelease >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+          make --no-print-directory -C src/tree O=out ARCH=arm64 kernelrelease 2>/dev/null \
+            | grep -vE '^(make|\s*$)' | tee -a "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "期望：$(cut -d' ' -f1 abi/stock-vermagic.txt)" >> "$GITHUB_STEP_SUMMARY"
           echo "悬空 include：$(find src/tree -type l ! -exec test -e {} \; -print | wc -l) 个（需 vendor 源码包才能归零）" >> "$GITHUB_STEP_SUMMARY"
