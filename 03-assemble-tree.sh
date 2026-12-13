@@ -106,9 +106,19 @@ fi
 # ---------- 4. 把 OEM Kconfig 接进主树 ----------
 # overlay 的 Kconfig.msm 用 $(KCONFIG_EXT_PREFIX) 引路径，kleaf 里会先 flatten 成 Kconfig.ext。
 # 我们直接让前缀为空、把 Kconfig.msm 挂到根 Kconfig 上，make 路径下等价。
-if ! grep -q 'source "Kconfig.msm"' Kconfig; then
-  say "把 Kconfig.msm 挂到根 Kconfig"
-  printf '\n# OnePlus/Qualcomm overlay (soc-repo)\nsource "Kconfig.msm"\n' >> Kconfig
+# Kconfig.msm 里的 source 路径有一部分落在 vendor/oplus（未随 overlay 发布）。
+# 缺文件时 kconfig 会直接报 "can't open file" 并中断，所以先探测，缺就整体跳过 OEM Kconfig。
+MISSING=$(grep -o '\$(KCONFIG_EXT_PREFIX)[^"]*' Kconfig.msm 2>/dev/null \
+          | sed 's/\$(KCONFIG_EXT_PREFIX)//' | sort -u \
+          | while read -r p; do [ -e "$p" ] || echo "$p"; done | head -5)
+if [ -n "$MISSING" ]; then
+  say "OEM Kconfig 依赖缺失，跳过挂载（overlay-only 冒烟模式）："
+  echo "$MISSING" | sed 's/^/    - /'
+else
+  if ! grep -q 'source "Kconfig.msm"' Kconfig; then
+    say "把 Kconfig.msm 挂到根 Kconfig"
+    printf '\n# OnePlus/Qualcomm overlay (soc-repo)\nsource "Kconfig.msm"\n' >> Kconfig
+  fi
 fi
 
 git add -A
