@@ -12,7 +12,7 @@ on:
         required: false
         default: ''
       ack_sha:
-        description: 'ACK 提交。默认 overlay 锚点；KMI 6 保证导出符号 CRC 稳定，换提交不改 ABI'
+        description: 'ACK 基线提交（默认压 overlay 自己锁的锚点；KMI 6 保证 CRC 稳定，换提交不改 ABI）'
         required: true
         default: 'f1bdb13583da85a47fcf1632a78ef52d6e6da651'
       variant:
@@ -38,6 +38,7 @@ jobs:
       WORK: /mnt/work/op15k
       SKIP_REBASE: '1'
       JOBS: ${{ inputs.jobs }}
+      ACK_PIN: ${{ inputs.ack_sha }}
     steps:
       - name: 腾磁盘（内核树 + obj 约 15G，必须搬到 /mnt）
         run: |

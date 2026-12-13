@@ -5,8 +5,8 @@
 # 设备报告的内核版本（决定 ABI 锚点，不要随便改）
 export DEV_KVER="6.12.69"
 export KMI_BRANCH="android16-6.12"        # KMI 代次 6，即 version string 里的 -android16-6
-# 设备 version string 里的 -g<sha>：这就是内核树构建时的 HEAD
-export ACK_TARGET="${ACK_TARGET:-5fd39602326e}"
+# 可选：要把 overlay rebase 到某个具体 ACK 提交时才填（留空 = 不 rebase）
+export ACK_TARGET="${ACK_TARGET:-}"
 # OnePlusOSS 已发布 overlay 的 ACK 锚点（android/ACK_SHA）
 export ACK_PIN="${ACK_PIN:-f1bdb13583da85a47fcf1632a78ef52d6e6da651}"
 

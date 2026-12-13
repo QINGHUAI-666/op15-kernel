@@ -35,7 +35,9 @@ fi
 cd "$TREE"
 git cat-file -e "$ACK_PIN^{commit}" 2>/dev/null || git fetch --filter=blob:none origin "$KMI_BRANCH"
 git cat-file -e "$ACK_PIN^{commit}" 2>/dev/null || die "ACK 里找不到 overlay 锚点 $ACK_PIN"
-git cat-file -e "$ACK_TARGET^{commit}" 2>/dev/null || die "ACK 里找不到设备锚点 $ACK_TARGET"
+if [ -n "$ACK_TARGET" ] && [ "$ACK_TARGET" != "$ACK_PIN" ]; then
+  git cat-file -e "$ACK_TARGET^{commit}" 2>/dev/null || die "ACK 里找不到目标提交 $ACK_TARGET（换成该分支真实存在的提交，或留空）"
+fi
 
 say "checkout 到 overlay 锚点 $ACK_PIN 并提交为基线"
 git checkout -q -B base "$ACK_PIN"
@@ -105,8 +107,9 @@ git -c user.email=op15@local -c user.name=op15 commit -q \
 git branch -f "$BUILD_BRANCH" HEAD
 
 # ---------- 5. 可选：把基线顶到设备真实 ACK 提交 ----------
-if [ "$SKIP_REBASE" = "1" ]; then
-  say "SKIP_REBASE=1，跳过 rebase（CI 默认）"
+if [ "$SKIP_REBASE" = "1" ] || [ -z "$ACK_TARGET" ] || [ "$ACK_TARGET" = "$ACK_PIN" ]; then
+  say "跳过 rebase（SKIP_REBASE=$SKIP_REBASE, ACK_TARGET=${ACK_TARGET:-<空>}）"
+  git checkout -q "$BUILD_BRANCH"
 else
 say "尝试生成 rebase 分支 op15/ack-${ACK_TARGET:0:12}（冲突留给你人工裁决）"
 git checkout -q -B "op15/ack-${ACK_TARGET:0:12}" HEAD
@@ -126,7 +129,7 @@ fi
 say "组装完成：$TREE"
 say "  基线分支 : base  ($ACK_PIN)"
 say "  16 基线  : $BUILD_BRANCH"
-say "  17 ABI 向: op15/ack-${ACK_TARGET:0:12}"
+if [ -n "$ACK_TARGET" ] && [ "$ACK_TARGET" != "$ACK_PIN" ]; then say "  17 ABI 向: op15/ack-${ACK_TARGET:0:12}"; fi
 say "  当前工作树 HEAD = $(git rev-parse --short HEAD) @ $(git rev-parse --abbrev-ref HEAD)"
 say "  （05-build.sh 编译的就是当前 checkout，切分支即切构建目标）"
 git log --oneline -3
