@@ -120,13 +120,28 @@ jobs:
           bash 04-config.sh
           grep -E '^CONFIG_(LOCALVERSION|MODVERSIONS|MODULE_SIG_PROTECT|TRIM_UNUSED_KSYMS|UNUSED_KSYMS_WHITELIST)=' out/.config
 
+      - name: 冒烟（未提供源码包时）：只验配置与版本串
+        if: inputs.vendor_url == ''
+        run: |
+          cd "$WORK"
+          echo "### 冒烟模式" >> "$GITHUB_STEP_SUMMARY"
+          echo "没给 vendor_url，只验证 ACK+overlay 装配、出厂 config 解析、vermagic 复现。" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          make -C src/tree O=out ARCH=arm64 kernelrelease >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "期望：$(cut -d' ' -f1 abi/stock-vermagic.txt)" >> "$GITHUB_STEP_SUMMARY"
+          echo "悬空 include：$(find src/tree -type l ! -exec test -e {} \; -print | wc -l) 个（需 vendor 源码包才能归零）" >> "$GITHUB_STEP_SUMMARY"
+          bash 09-vendor-gap.sh || true
+
       - name: 编译 Image + modules
+        if: inputs.vendor_url != ''
         run: |
           cd "$WORK"
           bash 05-build.sh
 
       - name: ABI 门禁（拿官方 460 个 .ko 的符号 CRC 逐一比对）
         id: abi
+        if: inputs.vendor_url != ''
         run: |
           cd "$WORK"
           python3 06-abi-verify.py \
@@ -156,16 +171,14 @@ jobs:
         run: |
           echo "### 结果" >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$WORK/out/abi.json" ]; then
-            python3 - "$WORK/out/abi.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(f"- 内核导出符号: {d['vmlinux_exports']}")
-print(f"- 官方模块: {d['modules']}")
-print(f"- vermagic 问题: {d['vermagic_problem'] or '无'}")
-print(f"- 待处理符号: {len(d['problems'])}")
-for s, v in list(d['problems'].items())[:20]:
-    print(f"  - `{s}` 需要 `0x{v['need']:08x}` 我方 `{v['have'] if v['have'] is None else hex(v['have'])}`")
-PY
+            python3 "$WORK/tools/abi-summary.py" "$WORK/out/abi.json" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- 没跑到 ABI 门禁（编译阶段就失败了，看 build.log）" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 没跑到 ABI 门禁（编译或装配阶段就停了，看 build.log / vendor-gap.md）" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$WORK/out/build.log" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "### 编译尾部" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -30 "$WORK/out/build.log" >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
