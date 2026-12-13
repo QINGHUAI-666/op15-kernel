@@ -55,6 +55,16 @@ EXCLUDES=(
   common_sources.bzl qcom_modules.bzl modules.bzl target_variants.bzl files_gki_aarch64.txt
   device.bazelrc
 )
+# rsync 遇到「ACK 是目录、overlay 是同名符号链接」会报 cannot delete non-empty directory，
+# 先按 overlay 的符号链接清单把冲突目录清掉，再覆盖。
+say "预处理：overlay 用符号链接替换同名目录"
+n=0
+while IFS= read -r l; do
+  rel="${l#"$OVERLAY_DIR"/}"
+  if [ -d "$TREE/$rel" ] && [ ! -L "$TREE/$rel" ]; then rm -rf "$TREE/$rel"; n=$((n+1)); fi
+done < <(find "$OVERLAY_DIR" -type l)
+say "  清掉冲突目录 $n 个"
+
 RS=(rsync -a --force --no-perms --no-owner --no-group)
 for e in "${EXCLUDES[@]}"; do RS+=(--exclude "$e"); done
 "${RS[@]}" "$OVERLAY_DIR"/ "$TREE"/
