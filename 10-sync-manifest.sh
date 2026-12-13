@@ -25,8 +25,19 @@ python3 "$WORK/tools/manifest-projects.py" "$MANIFEST" origin | while IFS=$'\t' 
     say "已存在：$path ($repo)"
     continue
   fi
-  say "clone $repo -> $path @ $rev"
-  git clone --depth=1 --single-branch -b "$rev" "$fetch/$repo.git" "$tgt" 2>&1 | tail -1
+  if [ "$path" = "./" ] || [ "$path" = "." ]; then
+    # 这份仓库摊在工作区根（vendor/ + kernel_platform/qcom），不能直接 git clone 到非空目录
+    src="$WS/.mods-src"
+    if [ ! -d "$src/.git" ]; then
+      say "clone $repo -> $src @ $rev（随后摊到工作区根）"
+      git clone --depth=1 --single-branch -b "$rev" "$fetch/$repo.git" "$src" 2>&1 | tail -1
+    fi
+    say "摊开 $repo 到工作区根"
+    rsync -a --exclude .git "$src"/ "$WS"/
+  else
+    say "clone $repo -> $path @ $rev"
+    git clone --depth=1 --single-branch -b "$rev" "$fetch/$repo.git" "$tgt" 2>&1 | tail -1
+  fi
 done
 
 # 把 manifest 里的 linkfile 建出来（soc-repo 里的 bazel.WORKSPACE 等要落到 kernel_platform/）
