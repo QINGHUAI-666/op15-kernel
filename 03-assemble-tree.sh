@@ -55,7 +55,7 @@ EXCLUDES=(
   common_sources.bzl qcom_modules.bzl modules.bzl target_variants.bzl files_gki_aarch64.txt
   device.bazelrc
 )
-RS=(rsync -a --no-perms --no-owner --no-group)
+RS=(rsync -a --force --no-perms --no-owner --no-group)
 for e in "${EXCLUDES[@]}"; do RS+=(--exclude "$e"); done
 "${RS[@]}" "$OVERLAY_DIR"/ "$TREE"/
 
