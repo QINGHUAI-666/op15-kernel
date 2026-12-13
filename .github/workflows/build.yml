@@ -25,6 +25,10 @@ on:
         description: '并行度'
         required: true
         default: '4'
+      smoke:
+        description: '只验配置与版本串，不编译（true/false）'
+        required: true
+        default: 'false'
 
 concurrency:
   group: build-kernel-${{ github.ref }}
@@ -97,7 +101,13 @@ jobs:
             https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git src/oneplus-sm8850
           cat src/oneplus-sm8850/android/ACK_SHA
 
-      - name: 拉完整源码包（P2：vendor/oplus + qcom/opensource）
+      - name: 按官方 kernel_manifest 拉完整工作区（common + soc-repo + vendor/devicetree）
+        if: inputs.vendor_url == ''
+        run: |
+          cd "$WORK"
+          bash 10-sync-manifest.sh
+
+      - name: 拉完整源码包（备用：tar/zip 直链）
         if: inputs.vendor_url != ''
         run: |
           cd "$WORK"
@@ -131,8 +141,8 @@ jobs:
           grep -E '^CONFIG_(MODVERSIONS|TRIM_UNUSED_KSYMS|UNUSED_KSYMS_WHITELIST)=' out/.config || true
           grep -E 'LOCALVERSION|MODULE_SIG' out/.config || true
 
-      - name: 冒烟（未提供源码包时）：只验配置与版本串
-        if: inputs.vendor_url == ''
+      - name: 冒烟：只验配置与版本串
+        if: inputs.smoke == 'true'
         run: |
           cd "$WORK"
           echo "### 冒烟模式" >> "$GITHUB_STEP_SUMMARY"
@@ -147,14 +157,14 @@ jobs:
           bash 09-vendor-gap.sh || true
 
       - name: 编译 Image + modules
-        if: inputs.vendor_url != ''
+        if: inputs.smoke == 'false'
         run: |
           cd "$WORK"
           bash 05-build.sh
 
       - name: ABI 门禁（拿官方 460 个 .ko 的符号 CRC 逐一比对）
         id: abi
-        if: inputs.vendor_url != ''
+        if: inputs.smoke == 'false'
         run: |
           cd "$WORK"
           python3 06-abi-verify.py \

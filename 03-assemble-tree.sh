@@ -13,6 +13,23 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 mkdir -p "$SRC"
 
+# ---------- 0. 模式探测 ----------
+# manifest 模式：10-sync-manifest.sh 已按官方 kernel_manifest 拉好完整工作区
+#   ws/kernel_platform/common    真正的内核树（含 OnePlus 补丁）
+#   ws/kernel_platform/soc-repo  overlay
+#   ws/vendor/oplus/kernel       被 overlay 符号链接引用的 vendor 源码
+WS="${WS:-$SRC/ws}"
+MANIFEST_MODE=0
+if [ -d "$WS/kernel_platform/common/.git" ]; then
+  MANIFEST_MODE=1
+  TREE="$WS/kernel_platform/common"
+  OVERLAY_DIR="$WS/kernel_platform/soc-repo"
+  say "manifest 模式：TREE=$TREE"
+fi
+
+mkdir -p "$TREE"
+cd "$TREE"
+
 # ---------- 1. overlay ----------
 if [ ! -d "$OVERLAY_DIR/.git" ]; then
   say "clone overlay: $OVERLAY_REPO ($OVERLAY_BRANCH)"
@@ -24,7 +41,7 @@ OVERLAY_SHA=$(git -C "$OVERLAY_DIR" rev-parse --short HEAD)
 OVERLAY_DESC=$(git -C "$OVERLAY_DIR" log -1 --format=%s)
 
 # ---------- 2. ACK ----------
-if [ ! -d "$TREE/.git" ]; then
+if [ "$MANIFEST_MODE" = "0" ] && [ ! -d "$TREE/.git" ]; then
   say "clone ACK: $ACK_REPO ($KMI_BRANCH, partial clone)"
   git clone --filter=blob:none --no-checkout --single-branch -b "$KMI_BRANCH" \
       "$ACK_REPO" "$TREE"
@@ -32,17 +49,22 @@ else
   say "ACK 树已存在：$TREE"
 fi
 
-cd "$TREE"
+if [ "$MANIFEST_MODE" = "1" ]; then
+  say "manifest 模式：跳过 ACK 基线切换（common 自带 OnePlus 完整树）"
+else
 git cat-file -e "$ACK_PIN^{commit}" 2>/dev/null || git fetch --filter=blob:none origin "$KMI_BRANCH"
 git cat-file -e "$ACK_PIN^{commit}" 2>/dev/null || die "ACK 里找不到 overlay 锚点 $ACK_PIN"
 if [ -n "$ACK_TARGET" ] && [ "$ACK_TARGET" != "$ACK_PIN" ]; then
   git cat-file -e "$ACK_TARGET^{commit}" 2>/dev/null || die "ACK 里找不到目标提交 $ACK_TARGET（换成该分支真实存在的提交，或留空）"
 fi
 
+fi
+if [ "$MANIFEST_MODE" = "0" ]; then
 say "checkout 到 overlay 锚点 $ACK_PIN 并提交为基线"
 git checkout -q -B base "$ACK_PIN"
 git add -A
 git -c user.email=op15@local -c user.name=op15 commit -q -m "ACK $KMI_BRANCH @ ${ACK_PIN:0:12} (OnePlus overlay 锚点)" || true
+fi
 
 # ---------- 3. 把 overlay 覆盖上去 ----------
 say "覆盖 overlay 文件（排除 bazel/kleaf 脚手架与旧 Makefile）"
@@ -73,7 +95,11 @@ for e in "${EXCLUDES[@]}"; do RS+=(--exclude "$e"); done
 git checkout -q -- Makefile
 
 # ---------- 3b. P2：合并完整源码包里的 vendor/oplus 与 qcom/opensource ----------
-if [ -d "$VENDOR_SRC" ]; then
+if [ "$MANIFEST_MODE" = "1" ]; then
+  say "manifest 模式：vendor 已在 $WS/vendor，overlay 的符号链接可直接解析，无需合并/实体化"
+  left=$(find "$TREE" -type l ! -exec test -e {} \; -print 2>/dev/null | wc -l)
+  say "  悬空链接: $left（应为 0）"
+elif [ -d "$VENDOR_SRC" ]; then
   # 有些包会多套一层（如 vendorpkg/vendor/oplus），自动上溯到包含 vendor/oplus 的那层
   if [ ! -d "$VENDOR_SRC/vendor/oplus" ]; then
     hit=$(find "$VENDOR_SRC" -maxdepth 4 -type d -path '*/vendor/oplus' | head -1)
@@ -106,8 +132,15 @@ fi
 # ---------- 4. 把 OEM Kconfig 接进主树 ----------
 # overlay 的 Kconfig.msm 用 $(KCONFIG_EXT_PREFIX) 引路径，kleaf 里会先 flatten 成 Kconfig.ext。
 # 我们直接让前缀为空、把 Kconfig.msm 挂到根 Kconfig 上，make 路径下等价。
-# Kconfig.msm 里的 source 路径有一部分落在 vendor/oplus（未随 overlay 发布）。
-# 缺文件时 kconfig 会直接报 "can't open file" 并中断，所以先探测，缺就整体跳过 OEM Kconfig。
+if grep -q 'Kconfig.ext' Kconfig; then
+  say "根 Kconfig 已接 Kconfig.ext；用 flatten_kconfig.sh 把 Kconfig.msm 拍平进去"
+  ( cd "$TREE" && KCONFIG_EXT_PREFIX= bash "$OVERLAY_DIR/flatten_kconfig.sh" "$TREE/Kconfig.msm" \
+      > "$TREE/Kconfig.ext" ) || die "flatten Kconfig.msm 失败"
+  say "  Kconfig.ext 行数: $(wc -l < "$TREE/Kconfig.ext")"
+else
+# 旧路径：没有 Kconfig.ext 时把 Kconfig.msm 直接挂到根 Kconfig
+# Kconfig.msm 里的 source 路径有一部分落在 vendor/oplus。缺文件时 kconfig 会直接报
+# "can't open file" 并中断，所以先探测，缺就整体跳过 OEM Kconfig。
 MISSING=$(grep -o '\$(KCONFIG_EXT_PREFIX)[^"]*' Kconfig.msm 2>/dev/null \
           | sed 's/\$(KCONFIG_EXT_PREFIX)//' | sort -u \
           | while read -r p; do [ -e "$p" ] || echo "$p"; done | head -5)
@@ -119,6 +152,7 @@ else
     say "把 Kconfig.msm 挂到根 Kconfig"
     printf '\n# OnePlus/Qualcomm overlay (soc-repo)\nsource "Kconfig.msm"\n' >> Kconfig
   fi
+fi
 fi
 
 git add -A
