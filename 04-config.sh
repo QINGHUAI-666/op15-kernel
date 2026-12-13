@@ -130,10 +130,12 @@ if ! grep -qE "^SUBLEVEL = ${DEV_KVER##*.}$" "$TREE/Makefile"; then
              s/^SUBLEVEL = .*/SUBLEVEL = ${DEV_KVER##*.}/" "$TREE/Makefile"
 fi
 
-# ② 版本串写进 Makefile 的 EXTRAVERSION（唯一不依赖 kconfig/scm 的确定路径）
-#    LOCALVERSION 走 kconfig 时会被 syncconfig/setlocalversion 吃掉，实测拿不到；
-#    EXTRAVERSION 是 make 变量，${VERSION}.${PATCHLEVEL}.${SUBLEVEL}.${EXTRAVERSION} 必然生效。
-sed -i -E "s|^EXTRAVERSION =.*|EXTRAVERSION = $SUFFIX|" "$TREE/Makefile"
+# ② 版本串用 make 命令行变量 LOCALVERSION 传（读 scripts/setlocalversion 源码确认：
+#    LOCALVERSION 只要「被设置」（哪怕是空串）就不会追加脏树 "+"，且会拼在
+#    KERNELVERSION 之后；走 CONFIG_LOCALVERSION 反而会被 auto.conf 吃掉）。
+#    同时清空 EXTRAVERSION，避免双份后缀。
+sed -i -E "s|^EXTRAVERSION =.*|EXTRAVERSION =|" "$TREE/Makefile"
+export LOCALVERSION="$SUFFIX"
 sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"\"|" "$OUT/.config"
 sed -i "s|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|" "$OUT/.config"
 : > "$TREE/.scmversion"
@@ -146,10 +148,10 @@ git -C "$TREE" status --porcelain | head -3 || true
 printf '%s\n' .scmversion protected_module_names_list \
   android/abi_gki_a641_op15.required android/abi_gki_aarch64_op15.required \
   >> "$TREE/.git/info/exclude" 2>/dev/null || true
-make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 syncconfig >/dev/null 2>&1 || true
+make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 LOCALVERSION="$SUFFIX" syncconfig >/dev/null 2>&1 || true
 
 # ---------- 5. 版本串自检（不用全量编译，秒出） ----------
-GOT=$(make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 kernelrelease 2>/dev/null \
+GOT=$(make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 LOCALVERSION="$SUFFIX" kernelrelease 2>/dev/null \
         | grep -vE '^(make|\s*$)' | tail -1)
 say "make kernelrelease => $GOT"
 if [ "$GOT" = "$FULL" ]; then

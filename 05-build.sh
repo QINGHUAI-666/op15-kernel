@@ -18,7 +18,12 @@ elif ! command -v clang >/dev/null; then
 fi
 
 export KCFLAGS="-D__ANDROID_COMMON_KERNEL__ ${KCFLAGS:-}"
-MAKE=(make -C "$TREE" O="$OUT" ARCH=arm64 LLVM=1
+
+# 版本串：LOCALVERSION 必须是 make 命令行变量（见 04 的说明），否则官方 .ko 的 vermagic 对不上
+FULL_VM=$(awk 'NR==1{print $1}' "$WORK/abi/stock-vermagic.txt" 2>/dev/null || true)
+export LOCALVERSION="${FULL_VM#$DEV_KVER}"
+say "LOCALVERSION=$LOCALVERSION"
+MAKE=(make -C "$TREE" O="$OUT" ARCH=arm64 LLVM=1 LOCALVERSION="$LOCALVERSION"
       LLVM_IAS=1
       CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy
       OBJDUMP=llvm-objdump READELF=llvm-readelf STRIP=llvm-strip
