@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# 第四步：把「出厂真实 .config」变成能复现出同一个 vermagic 的构建配置。
+#
+# 四个必须锁死的量：
+#   ① vermagic 字符串（MODULE_UNLOAD / SMP / PREEMPT / MODVERSIONS 全在里面）
+#   ② CONFIG_MODVERSIONS=y  -> 官方 .ko 的 __versions CRC 要跟我们的 vmlinux 对上
+#   ③ CONFIG_MODULE_SIG_FORCE 必须为 n（否则官方 .ko 的签名过不了我们新生成的密钥）
+#   ④ CONFIG_TRIM_UNUSED_KSYMS 的符号白名单要覆盖官方 .ko 需要的全部符号
+set -euo pipefail
+source "$(dirname "$0")/env.sh"
+mkdir -p "$OUT"
+
+CFG_SRC="$DUMP/device.config"
+if [ ! -s "$CFG_SRC" ]; then
+  say "没有 /proc/config.gz 副本，改用 extract-ikconfig 从出厂 Image 提"
+  [ -f "$DUMP/stock-Image" ] || die "缺 $DUMP/stock-Image（先跑 02）"
+  bash "$TREE/scripts/extract-ikconfig" "$DUMP/stock-Image" > "$CFG_SRC" \
+    || die "extract-ikconfig 失败：出厂内核可能没开 IKCONFIG"
+fi
+say "配置来源：$CFG_SRC（$(wc -l < "$CFG_SRC") 行）"
+
+# ---------- 1. 拿到官方 vermagic，算出要钉的 LOCALVERSION 后缀 ----------
+# 优先从官方 .ko 读（最权威）；CI 里没有 .ko 时用 abi/stock-vermagic.txt（文本基线）
+STOCK_KO=$(find "$DUMP/vendor_ko" -name '*.ko' 2>/dev/null | head -1 || true)
+if [ -n "$STOCK_KO" ]; then
+  FULL=$(cd "$WORK" && python3 -c "
+import sys; sys.path.insert(0,'tools')
+import kelft; print(kelft.vermagic('$STOCK_KO').split()[0])")
+else
+  VMF="${VMF:-$WORK/abi/stock-vermagic.txt}"
+  [ -s "$VMF" ] || die "既没有 $DUMP/vendor_ko/*.ko，也没有 $VMF（先跑 01/02 或 tools/abi-baseline.py）"
+  FULL=$(awk 'NR==1{print $1}' "$VMF")
+  say "vermagic 来自文本基线：$VMF"
+fi
+[ -n "$FULL" ] || die "读不出官方 vermagic"
+SUFFIX="${FULL#$DEV_KVER}"
+say "官方 vermagic : $FULL"
+say "LOCALVERSION  : $SUFFIX"
+
+# ---------- 2. 生成符号白名单（防止 trim 掉官方模块要用的导出符号） ----------
+say "从官方 .ko 汇总所需导出符号"
+(cd "$WORK" && python3 - <<'PY'
+import sys, glob, os
+sys.path.insert(0, 'tools')
+import kelft
+syms = set()
+kos = glob.glob(os.environ["DUMP"] + "/vendor_ko/**/*.ko", recursive=True)
+for ko in kos:
+    try:
+        syms.update(kelft.versions(ko).keys())
+    except Exception as e:
+        print("  skip", ko, e)
+if not kos:                      # CI 路径：用文本基线
+    tsv = os.environ.get("BASELINE", "")
+    if tsv and os.path.exists(tsv):
+        for line in open(tsv):
+            if line.startswith("#") or not line.strip():
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                syms.add(parts[1])
+        print(f"  改用基线 {tsv}")
+out = os.environ["TREE"] + "/android/abi_gki_aarch64_op15.required"
+os.makedirs(os.path.dirname(out), exist_ok=True)
+with open(out, "w") as f:
+    f.write("# 由 01/06 从官方 .ko 的 __versions 汇总，勿手工改\n")
+    for s in sorted(syms):
+        f.write(s + "\n")
+print(f"  {len(kos)} 个 .ko，{len(syms)} 个符号 -> {out}")
+PY
+)
+
+# ---------- 3. 落到 .config ----------
+cp "$CFG_SRC" "$OUT/.config"
+: > "$TREE/.scmversion"          # 让 setlocalversion 不再追加 -g/-dirty
+
+set_cfg() { "$TREE/scripts/config" --file "$OUT/.config" "$@"; }
+set_cfg --set-str LOCALVERSION "$SUFFIX"
+set_cfg --disable LOCALVERSION_AUTO
+set_cfg --enable  MODVERSIONS
+set_cfg --enable  MODULE_UNLOAD
+# 出厂 .config 里 MODULE_SIG_PROTECT=y + MODULE_SIG_PROTECT_LIST="protected_module_names_list"，
+# 但实测官方 .ko 全部未签名（无 "Module signature appended"），所以关掉签名强制不会损失任何东西，
+# 反而去掉两个构建期生成文件的依赖（protected_module_names_list / 签名私钥）。
+set_cfg --disable MODULE_SIG_FORCE
+set_cfg --disable MODULE_SIG_PROTECT 2>/dev/null || true
+: > "$TREE/protected_module_names_list"
+if grep -q '^CONFIG_TRIM_UNUSED_KSYMS=y' "$OUT/.config"; then
+  set_cfg --set-str UNUSED_KSYMS_WHITELIST "android/abi_gki_aarch64_op15.required"
+  say "TRIM_UNUSED_KSYMS 开着，白名单已指向生成文件"
+fi
+
+say "make olddefconfig（会让 Kconfig 补齐/丢弃一些项）"
+make -C "$TREE" O="$OUT" ARCH=arm64 olddefconfig >/dev/null
+# olddefconfig 之后重新钉一次，防止默认值覆盖
+set_cfg --set-str LOCALVERSION "$SUFFIX"
+set_cfg --disable LOCALVERSION_AUTO
+make -C "$TREE" O="$OUT" ARCH=arm64 olddefconfig >/dev/null
+
+# ---------- 4. 报告 Kconfig 差异（这是 17 版 overlay 缺失项的直接证据） ----------
+declare -A NEW
+while IFS='=' read -r k v; do NEW["$k"]="$v"; done < <(grep -E '^CONFIG_' "$OUT/.config")
+: > "$OUT/config-dropped.txt"; : > "$OUT/config-added.txt"
+while IFS= read -r line; do
+  case "$line" in
+    CONFIG_*=*)
+      k="${line%%=*}"
+      [ -n "${NEW[$k]:-}" ] || echo "$line" >> "$OUT/config-dropped.txt" ;;
+    '# CONFIG_'*' is not set')
+      k="${line#\# }"; k="${k% is not set}"
+      [ -n "${NEW[$k]:-}" ] || echo "$line" >> "$OUT/config-dropped.txt" ;;
+  esac
+done < "$CFG_SRC"
+grep -E '^CONFIG_' "$OUT/.config" | while IFS= read -r l; do
+  grep -qxF "$l" "$CFG_SRC" || echo "$l" >> "$OUT/config-added.txt"
+done
+say "被丢弃的配置项：$(wc -l < "$OUT/config-dropped.txt") 个  -> $OUT/config-dropped.txt"
+say "新增/翻转的配置：$(wc -l < "$OUT/config-added.txt") 个 -> $OUT/config-added.txt"
+say "（丢弃项多说明 17 版 overlay 里有我们这份 16 版树没有的驱动/Kconfig；"
+say "  只要不影响结构体布局，就不影响官方 .ko 加载，06 会告诉你到底有没有影响）"
+
+# ---------- 5. 版本串自检（不用全量编译，秒出） ----------
+GOT=$(make -C "$TREE" O="$OUT" ARCH=arm64 kernelrelease 2>/dev/null | tail -1)
+say "make kernelrelease => $GOT"
+if [ "$GOT" = "$FULL" ]; then
+  say "✅ vermagic 前缀与官方完全一致"
+else
+  say "❌ 版本串不一致，官方=$FULL 我们=$GOT"
+  say "   处理：确认 .config 里 CONFIG_LOCALVERSION=\"$SUFFIX\"，且 $TREE/.scmversion 为空文件"
+  exit 3
+fi
+
+say "配置完成：$OUT/.config"
+say "下一步：05-build.sh"

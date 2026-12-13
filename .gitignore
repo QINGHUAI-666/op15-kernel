@@ -1,0 +1,10 @@
+src/
+out/
+dl/
+dump/ota/
+dump/vendor_ko/
+dump/stock-Image
+*.zip
+__pycache__/
+*.pyc
+.scmversion

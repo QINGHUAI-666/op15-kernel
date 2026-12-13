@@ -1,0 +1,5 @@
+ota=my_manifest_PLK110_11.C.86_1860_202611250553.97.382e543d_all.zip
+build=PLK110_11.C.86_1860_202611250553
+device=OnePlus 15 (PLK110 / SM8850 canoe)
+kernel=6.12.69-android16-6-o-ge45e65e309c0-4k SMP preempt mod_unload modversions aarch64
+modules_in_baseline=460

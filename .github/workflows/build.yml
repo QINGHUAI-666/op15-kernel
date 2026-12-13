@@ -1,0 +1,171 @@
+name: build-kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      vendor_url:
+        description: '完整源码包直链（含 vendor/oplus/kernel 与 qcom/opensource/devicetree；tar.gz/tgz/zip）。留空 = 只做 ACK+overlay 冒烟'
+        required: false
+        default: ''
+      vendor_sha256:
+        description: '源码包 sha256（可空）'
+        required: false
+        default: ''
+      ack_sha:
+        description: 'ACK 提交。默认 overlay 锚点；KMI 6 保证导出符号 CRC 稳定，换提交不改 ABI'
+        required: true
+        default: 'f1bdb13583da85a47fcf1632a78ef52d6e6da651'
+      variant:
+        description: '配置档位（仅在没有 dump/device.config 时才用得到）'
+        required: true
+        type: choice
+        options: [perf, consolidate]
+        default: perf
+      jobs:
+        description: '并行度'
+        required: true
+        default: '4'
+
+concurrency:
+  group: build-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      WORK: /mnt/work/op15k
+      SKIP_REBASE: '1'
+      JOBS: ${{ inputs.jobs }}
+    steps:
+      - name: 腾磁盘（内核树 + obj 约 15G，必须搬到 /mnt）
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo mkdir -p /mnt/work && sudo chown -R "$USER":"$(id -g)" /mnt/work
+          df -h /mnt
+
+      - uses: actions/checkout@v4
+
+      - name: 依赖（CFI_CLANG=y，所以必须 clang + lld）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev lz4 zstd cpio \
+            rsync curl unzip zip git python3-pip openssl kmod \
+            clang-18 lld-18 llvm-18
+          clang-18 --version | head -1
+          sudo ln -sf "$(command -v clang-18)" /usr/local/bin/clang
+          sudo ln -sf "$(command -v ld.lld-18)" /usr/local/bin/ld.lld
+          sudo ln -sf "$(command -v llvm-ar-18)" /usr/local/bin/llvm-ar
+          sudo ln -sf "$(command -v llvm-nm-18)" /usr/local/bin/llvm-nm
+          sudo ln -sf "$(command -v llvm-objcopy-18)" /usr/local/bin/llvm-objcopy
+          sudo ln -sf "$(command -v llvm-objdump-18)" /usr/local/bin/llvm-objdump
+          sudo ln -sf "$(command -v llvm-readelf-18)" /usr/local/bin/llvm-readelf
+          sudo ln -sf "$(command -v llvm-strip-18)" /usr/local/bin/llvm-strip
+
+      - name: 工作区就位
+        run: |
+          mkdir -p "$WORK"
+          rsync -a "$GITHUB_WORKSPACE"/ "$WORK"/
+          cd "$WORK" && ls -1
+
+      - name: 拉 ACK（KMI 6 / android16-6.12）
+        run: |
+          cd "$WORK"
+          git clone --filter=blob:none --no-checkout --single-branch -b android16-6.12 \
+            https://github.com/aosp-mirror/kernel_common.git src/tree
+          cd src/tree
+          git cat-file -e "${{ inputs.ack_sha }}^{commit}" 2>/dev/null || git fetch --filter=blob:none origin android16-6.12
+          git cat-file -e "${{ inputs.ack_sha }}^{commit}"
+          du -sh .git
+
+      - name: 拉一加 overlay（sm8850 = canoe = 一加15）
+        run: |
+          cd "$WORK"
+          git clone --depth=1 --single-branch -b oneplus/sm8850_b_16.0.0_oneplus_15 \
+            https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git src/oneplus-sm8850
+          cat src/oneplus-sm8850/android/ACK_SHA
+
+      - name: 拉完整源码包（P2：vendor/oplus + qcom/opensource）
+        if: inputs.vendor_url != ''
+        run: |
+          cd "$WORK"
+          mkdir -p src/vendorsrc dl
+          curl -fL --retry 3 --retry-delay 5 -o dl/vendor.pkg "${{ inputs.vendor_url }}"
+          ls -lh dl/vendor.pkg
+          if [ -n "${{ inputs.vendor_sha256 }}" ]; then
+            echo "${{ inputs.vendor_sha256 }}  dl/vendor.pkg" | sha256sum -c -
+          fi
+          case "$(file -b --mime-type dl/vendor.pkg)" in
+            application/zip) unzip -q dl/vendor.pkg -d src/vendorsrc ;;
+            *)              tar -xf dl/vendor.pkg -C src/vendorsrc ;;
+          esac
+          # 允许包里多套一层目录
+          top=$(find src/vendorsrc -maxdepth 3 -type d -name oplus -path '*vendor*' | head -1)
+          echo "vendor/oplus -> ${top:-未找到}"
+          ls src/vendorsrc | head
+
+      - name: 装配源码树（ACK + overlay + vendor）
+        run: |
+          cd "$WORK"
+          bash 03-assemble-tree.sh
+          echo "---- 悬空 include（应为 0）----"
+          find src/tree -type l ! -exec test -e {} \; -print | wc -l
+
+      - name: 生成 .config 并锁定 vermagic
+        run: |
+          cd "$WORK"
+          bash 04-config.sh
+          grep -E '^CONFIG_(LOCALVERSION|MODVERSIONS|MODULE_SIG_PROTECT|TRIM_UNUSED_KSYMS|UNUSED_KSYMS_WHITELIST)=' out/.config
+
+      - name: 编译 Image + modules
+        run: |
+          cd "$WORK"
+          bash 05-build.sh
+
+      - name: ABI 门禁（拿官方 460 个 .ko 的符号 CRC 逐一比对）
+        id: abi
+        run: |
+          cd "$WORK"
+          python3 06-abi-verify.py \
+            --symvers out/Module.symvers \
+            --baseline abi/stock-required.tsv \
+            --vermagic-file abi/stock-vermagic.txt \
+            --json out/abi.json
+          echo "abi_ok=1" >> "$GITHUB_OUTPUT"
+
+      - name: 产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: op15-kernel-${{ github.run_number }}
+          path: |
+            /mnt/work/op15k/out/arch/arm64/boot/Image
+            /mnt/work/op15k/out/Module.symvers
+            /mnt/work/op15k/out/.config
+            /mnt/work/op15k/out/abi.json
+            /mnt/work/op15k/out/build.log
+            /mnt/work/op15k/out/vendor-gap.md
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 结论
+        if: always()
+        run: |
+          echo "### 结果" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$WORK/out/abi.json" ]; then
+            python3 - "$WORK/out/abi.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"- 内核导出符号: {d['vmlinux_exports']}")
+print(f"- 官方模块: {d['modules']}")
+print(f"- vermagic 问题: {d['vermagic_problem'] or '无'}")
+print(f"- 待处理符号: {len(d['problems'])}")
+for s, v in list(d['problems'].items())[:20]:
+    print(f"  - `{s}` 需要 `0x{v['need']:08x}` 我方 `{v['have'] if v['have'] is None else hex(v['have'])}`")
+PY
+          else
+            echo "- 没跑到 ABI 门禁（编译阶段就失败了，看 build.log）" >> "$GITHUB_STEP_SUMMARY"
+          fi
