@@ -137,9 +137,12 @@ sed -i -E "s|^EXTRAVERSION =.*|EXTRAVERSION = $SUFFIX|" "$TREE/Makefile"
 sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"\"|" "$OUT/.config"
 sed -i "s|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|" "$OUT/.config"
 : > "$TREE/.scmversion"
-# 改完 Makefile 要提交，否则 setlocalversion 认为工作树是脏的，会给版本串加 "+"
-git -C "$TREE" add Makefile >>/dev/null 2>&1 || true
-git -C "$TREE" -c user.email=op15@local -c user.name=op15 commit -q -m "build: pin version string via EXTRAVERSION" >>/dev/null 2>&1 || true
+# setlocalversion 会因为「工作树脏（含未跟踪文件）」给版本串追加 "+"，
+# 所以把我们生成的白名单/标记文件也一并提交，保持 clean。
+git -C "$TREE" add -A >>/dev/null 2>&1 || true
+git -C "$TREE" -c user.email=op15@local -c user.name=op15 commit -q \
+  -m "build: pin version string via EXTRAVERSION" >>/dev/null 2>&1 || true
+git -C "$TREE" status --porcelain | head -3 || true
 printf '%s\n' .scmversion protected_module_names_list \
   android/abi_gki_a641_op15.required android/abi_gki_aarch64_op15.required \
   >> "$TREE/.git/info/exclude" 2>/dev/null || true
