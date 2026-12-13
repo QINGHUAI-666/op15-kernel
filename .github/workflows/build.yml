@@ -197,6 +197,7 @@ jobs:
             /mnt/work/op15k/out/build.log
             /mnt/work/op15k/out/vendor-gap.md
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 14
 
       - name: 结论

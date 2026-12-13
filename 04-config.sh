@@ -130,6 +130,14 @@ if ! grep -qE "^SUBLEVEL = ${DEV_KVER##*.}$" "$TREE/Makefile"; then
              s/^SUBLEVEL = .*/SUBLEVEL = ${DEV_KVER##*.}/" "$TREE/Makefile"
 fi
 
+# ①b 兜底：6.12 的 Makefile 里有 `-falign-functions=$(CONFIG_FUNCTION_ALIGNMENT)`，
+#     只要该符号在 auto.conf 里缺席就会变成 `-falign-functions=`（clang 直接报
+#     invalid integral value ''）。用 make 的 or 函数给个 8 的兜底，不影响正常取值。
+if grep -q 'falign-functions=$(CONFIG_FUNCTION_ALIGNMENT)' "$TREE/Makefile"; then
+  sed -i 's|-falign-functions=$(CONFIG_FUNCTION_ALIGNMENT)|-falign-functions=$(or $(CONFIG_FUNCTION_ALIGNMENT),8)|' "$TREE/Makefile"
+  say "已给 -falign-functions 加空值兜底"
+fi
+
 # ② 版本串用 make 命令行变量 LOCALVERSION 传（读 scripts/setlocalversion 源码确认：
 #    LOCALVERSION 只要「被设置」（哪怕是空串）就不会追加脏树 "+"，且会拼在
 #    KERNELVERSION 之后；走 CONFIG_LOCALVERSION 反而会被 auto.conf 吃掉）。
@@ -162,5 +170,7 @@ else
   exit 3
 fi
 
+say "关键配置抽查"
+grep -E '^CONFIG_(FUNCTION_ALIGNMENT|FUNCTION_ALIGNMENT_4B|CC_HAS_SANE_FUNCTION_ALIGNMENT|MODVERSIONS|TRIM_UNUSED_KSYMS|CFI_CLANG|LTO)' "$OUT/.config" | sed 's/^/    /' || true
 say "配置完成：$OUT/.config"
 say "下一步：05-build.sh"
