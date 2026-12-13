@@ -132,11 +132,16 @@ fi
 # ---------- 4. 把 OEM Kconfig 接进主树 ----------
 # overlay 的 Kconfig.msm 用 $(KCONFIG_EXT_PREFIX) 引路径，kleaf 里会先 flatten 成 Kconfig.ext。
 # 我们直接让前缀为空、把 Kconfig.msm 挂到根 Kconfig 上，make 路径下等价。
-if grep -q 'Kconfig.ext' Kconfig; then
+if grep -q 'Kconfig.ext' Kconfig && [ "${WIRE_OEM_KCONFIG:-0}" = "1" ]; then
+  # 注意：把 overlay 合并进 common 后，Kconfig.msm 里的 source 会和树自身的 Kconfig 链重复，
+  # 出现 "choice value has a prompt outside its choice group"。默认不接线，交给 ABI 门禁报缺哪些符号。
   say "根 Kconfig 已接 Kconfig.ext；用 flatten_kconfig.sh 把 Kconfig.msm 拍平进去"
   ( cd "$TREE" && KCONFIG_EXT_PREFIX= bash "$OVERLAY_DIR/flatten_kconfig.sh" "$TREE/Kconfig.msm" \
       > "$TREE/Kconfig.ext" ) || die "flatten Kconfig.msm 失败"
   say "  Kconfig.ext 行数: $(wc -l < "$TREE/Kconfig.ext")"
+elif grep -q 'Kconfig.ext' Kconfig; then
+  say "OEM Kconfig 未接线（WIRE_OEM_KCONFIG=0）：保留空 Kconfig.ext 占位"
+  say "  影响：仅 Kconfig.msm 里才有的 OEM 驱动不会被编进来 → 06 会精确列出缺哪些导出符号"
 else
 # 旧路径：没有 Kconfig.ext 时把 Kconfig.msm 直接挂到根 Kconfig
 # Kconfig.msm 里的 source 路径有一部分落在 vendor/oplus。缺文件时 kconfig 会直接报
