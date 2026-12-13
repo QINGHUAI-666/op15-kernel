@@ -101,6 +101,16 @@ jobs:
             https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git src/oneplus-sm8850
           cat src/oneplus-sm8850/android/ACK_SHA
 
+      - name: 缓存官方工作区 .git（common 3.4G，重复跑省 8 分钟）
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/work/op15k/src/ws/kernel_platform/common/.git
+            /mnt/work/op15k/src/ws/kernel_platform/soc-repo/.git
+            /mnt/work/op15k/src/ws/.mods-src/.git
+          key: ws-git-${{ github.run_id }}
+          restore-keys: ws-git-
+
       - name: 按官方 kernel_manifest 拉完整工作区（common + soc-repo + vendor/devicetree）
         if: inputs.vendor_url == ''
         run: |

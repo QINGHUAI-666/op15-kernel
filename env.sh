@@ -21,6 +21,15 @@ export OVERLAY_REPO="${OVERLAY_REPO:-https://github.com/OnePlusOSS/android_kerne
 export OVERLAY_BRANCH="${OVERLAY_BRANCH:-oneplus/sm8850_b_16.0.0_oneplus_15}"
 export OVERLAY_DIR="$SRC/oneplus-sm8850"
 export TREE="$SRC/tree"                    # 组装出来的内核源码树（ACK + overlay）
+export MANIFEST_MODE=0
+WS="${WS:-$SRC/ws}"
+export WS
+# manifest 模式（由 10-sync-manifest.sh 准备）：直接用官方工作区布局
+if [ -d "$WS/kernel_platform/common/.git" ]; then
+  export MANIFEST_MODE=1
+  export TREE="$WS/kernel_platform/common"
+  export OVERLAY_DIR="$WS/kernel_platform/soc-repo"
+fi
 export ACK_REPO="${ACK_REPO:-https://android.googlesource.com/kernel/common}"
 export BUILD_BRANCH="${BUILD_BRANCH:-op15/stock-16.0.10.601}"
 export ANDROID_SERIAL="${ANDROID_SERIAL:-}"
