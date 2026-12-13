@@ -119,6 +119,26 @@ say "新增/翻转的配置：$(wc -l < "$OUT/config-added.txt") 个 -> $OUT/con
 say "（丢弃项多说明 17 版 overlay 里有我们这份 16 版树没有的驱动/Kconfig；"
 say "  只要不影响结构体布局，就不影响官方 .ko 加载，06 会告诉你到底有没有影响）"
 
+# ---------- 4b. 版本号对齐 + 直接改 .config ----------
+# ① overlay 锁定的 ACK 提交是 6.12.23，而官方 vermagic 是 6.12.69。
+#    KMI 6 保证导出符号 ABI 稳定，但 version string 必须逐字一致，所以把 Makefile 的
+#    SUBLEVEL 对齐到 6.12.69（代码基线仍是 $ACK_PIN）。等你换到真正的 6.12.69 提交，这段自动 no-op。
+if ! grep -qE "^SUBLEVEL = ${DEV_KVER##*.}$" "$TREE/Makefile"; then
+  say "对齐 Makefile 版本号 -> $DEV_KVER（基线仍是 ${ACK_PIN:0:12}）"
+  sed -i -E "s/^VERSION = .*/VERSION = ${DEV_KVER%%.*}/; \
+             s/^PATCHLEVEL = .*/PATCHLEVEL = $(echo "$DEV_KVER" | cut -d. -f2)/; \
+             s/^SUBLEVEL = .*/SUBLEVEL = ${DEV_KVER##*.}/" "$TREE/Makefile"
+fi
+
+# ② 直接改 .config 文本再 syncconfig，比 scripts/config + olddefconfig 更可控
+sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"$SUFFIX\"|" "$OUT/.config"
+sed -i "s|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|" "$OUT/.config"
+: > "$TREE/.scmversion"
+printf '%s\n' .scmversion protected_module_names_list \
+  android/abi_gki_a641_op15.required android/abi_gki_aarch64_op15.required \
+  >> "$TREE/.git/info/exclude" 2>/dev/null || true
+make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 syncconfig >/dev/null 2>&1 || true
+
 # ---------- 5. 版本串自检（不用全量编译，秒出） ----------
 GOT=$(make --no-print-directory -C "$TREE" O="$OUT" ARCH=arm64 kernelrelease 2>/dev/null \
         | grep -vE '^(make|\s*$)' | tail -1)
