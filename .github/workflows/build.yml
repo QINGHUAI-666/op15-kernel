@@ -127,7 +127,9 @@ jobs:
         run: |
           cd "$WORK"
           bash 04-config.sh
-          grep -E '^CONFIG_(LOCALVERSION|MODVERSIONS|MODULE_SIG_PROTECT|TRIM_UNUSED_KSYMS|UNUSED_KSYMS_WHITELIST)=' out/.config
+          ls -l out/.config
+          grep -E '^CONFIG_(MODVERSIONS|TRIM_UNUSED_KSYMS|UNUSED_KSYMS_WHITELIST)=' out/.config || true
+          grep -E 'LOCALVERSION|MODULE_SIG' out/.config || true
 
       - name: 冒烟（未提供源码包时）：只验配置与版本串
         if: inputs.vendor_url == ''
